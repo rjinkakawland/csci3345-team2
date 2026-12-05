@@ -1,0 +1,6 @@
+file,dataset,purpose,rows,ham_label_0,spam_or_smishing_label_1,positive_percent
+uci_train_70_percent.csv,UCI SMS Spam Collection,training,3611,3162,449,12.43
+uci_validation_15_percent.csv,UCI SMS Spam Collection,validation/model selection,774,678,96,12.4
+uci_test_15_percent.csv,UCI SMS Spam Collection,held-out in-domain test,774,677,97,12.53
+mendeley_adaptation_50_percent.csv,Mendeley SMS Phishing Dataset (non-overlapping),limited-data adaptation,472,262,210,44.49
+mendeley_cross_corpus_test_50_percent.csv,Mendeley SMS Phishing Dataset (non-overlapping),held-out cross-corpus test,473,262,211,44.61
