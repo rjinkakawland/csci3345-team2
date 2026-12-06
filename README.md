@@ -89,12 +89,12 @@ Key findings:
 2. **Classifier choice (Exp 1):** logistic regression is most reliable; KNN ranks well but has the lowest recall; decision trees rank poorly.
 3. **Features (Exp 2):** character TF-IDF gives the best and most shift-robust ranking, because subword fragments still match unseen or altered words, but it does not raise recall at 0.5.
 4. **Threshold (final evaluation):** a threshold tuned on UCI validation barely changes Mendeley recall for logistic regression.
-5. **Adaptation (Exp 3):** adding labelled Mendeley messages is the effective fix. Recall rises with every increment (0.70 → 0.88 with all 472), with no loss of in-domain performance.
+5. **Adaptation (Exp 3):** adding labelled Mendeley messages is the effective fix. Recall rises with every increment (0.70 → 0.88 with all 472), with no loss of in-domain performance. A control trained on UCI only, reweighted to the same 16.1% spam rate, reaches just 0.72, so the gain comes from the target messages, not the higher spam rate.
 
 ## Limitations
 
 - After overlap removal only 945 Mendeley messages remain, so the cross-corpus test set is small (473); see the confidence intervals.
 - The corpora differ in class balance; normalized AP mitigates but does not remove prevalence effects.
 - Publication dates do not match message collection dates, so this is a cross-corpus shift, not a strictly temporal one.
-- In Experiment 3, added Mendeley data also raises the training spam rate (12.4% → 16.1%), which partly confounds the vocabulary effect.
+- In Experiment 3, added Mendeley data also raises the training spam rate (12.4% → 16.1%). A prior-matched control shows this explains only a small part of the gain.
 - The SmishTank dataset named in the proposal as a supplementary test set was not used: it contains only smishing messages, so it supports recall but no ranking, precision, or false-positive metrics.
