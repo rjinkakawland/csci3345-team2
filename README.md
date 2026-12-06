@@ -98,7 +98,3 @@ Key findings:
 - Publication dates do not match message collection dates, so this is a cross-corpus shift, not a strictly temporal one.
 - In Experiment 3, added Mendeley data also raises the training spam rate (12.4% → 16.1%), which partly confounds the vocabulary effect.
 - The SmishTank dataset named in the proposal as a supplementary test set was not used: it contains only smishing messages, so it supports recall but no ranking, precision, or false-positive metrics.
-
-## AI Assistance
-
-`Team2_Experiment3.ipynb`, `Team2_FinalEvaluation.ipynb`, and this README were drafted with help from Claude Code (Anthropic). The team reviewed the code and verified that the notebooks execute and that the reported numbers reproduce.
