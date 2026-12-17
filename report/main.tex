@@ -1,0 +1,328 @@
+% CSCI 3345 Team 2 final report. Drop this file, main.bib and figures/ into the
+% official CVPR 2026 author kit (it supplies cvpr.sty and ieeenat_fullname.bst).
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+\usepackage{cvpr}              % camera-ready (final, non-anonymous) version
+% ponytail: cvpr.sty already loads graphicx, amsmath, booktabs, xcolor, natbib, cleveref.
+
+\definecolor{cvprblue}{rgb}{0.21,0.49,0.74}
+\usepackage[pagebackref,breaklinks,colorlinks,allcolors=cvprblue]{hyperref}
+
+\def\paperID{*****}
+\def\confName{CVPR}
+\def\confYear{2026}
+
+\title{Do Spam Filters Trained on Old Texts Catch New Scams?\\
+Cross-Corpus Evaluation and Limited-Data Adaptation of SMS Spam Classifiers}
+
+\author{Jacelyn Tay \qquad Rou Jing Chan \qquad Vansh Puri\\
+Boston College, CSCI 3345 Machine Learning, Team 2}
+
+\begin{document}
+\maketitle
+
+% ---------------------------------------------------------------------------
+\begin{abstract}
+SMS spam classifiers are usually trained and tested on random splits of a single corpus, which says little about how they behave when message styles and scam types change. We train classical classifiers on the UCI SMS Spam Collection (2011) and test them on the independently collected Mendeley SMS Phishing Dataset (2022). Before testing, we found that 84\% of the Mendeley rows duplicate UCI messages; removing them leaves 945 genuinely new messages, split into a 472-message adaptation pool and a 473-message test set. Three controlled experiments each vary one factor under an equal tuning budget and Average Precision (AP) based selection on in-domain validation data: the classifier (logistic regression, $k$-nearest neighbours, decision tree), the text representation (bag-of-words, word TF-IDF, character TF-IDF), and the number of labelled target messages added to training. Under the shift, models still rank spam well (normalized AP falls by only 0.01--0.03), but recall at the 0.5 threshold drops by 15--19 points. Better classifiers and features improve ranking but not recall. Adding 472 labelled target messages raises target recall from 0.701 to 0.877 (paired 95\% CI for the gain: [0.123, 0.228]) without hurting in-domain performance, and a prior-matched control shows that about 90\% of this gain is not explained by the higher spam rate of the added data. Tuning the threshold on in-domain validation data does not close the gap. Our results suggest that SMS spam filters should be evaluated across corpora and refreshed with a small amount of recent labelled data.
+\end{abstract}
+
+% ---------------------------------------------------------------------------
+\section{Introduction}
+\label{sec:intro}
+
+Text-message scams are a large and growing problem. The U.S. Federal Trade Commission reported that consumers lost \$470 million to scams that started with a text message in 2024~\cite{ftc2025textscams}. Many of these messages are \emph{smishing}: SMS phishing that imitates a bank, a delivery company, or a payment service to steal credentials or money. Automatic spam filters are the first line of defence, and simple text classifiers reach very high accuracy on public benchmarks such as the UCI SMS Spam Collection~\cite{almeida2011contributions}.
+
+Those benchmark numbers come from random train/test splits of the same collection. A deployed filter faces a different situation: it is trained on messages collected in the past and must judge messages written later, by different senders, in different countries, about scams that did not exist when the training data were collected. This is \emph{dataset shift}~\cite{quinonero2009dataset,morenotorres2012unifying}, and spam is a classic example of it, because spammers change their messages to avoid filters~\cite{delany2005casebased}.
+
+We ask: \textbf{how well do SMS spam classifiers trained on an older corpus generalize to an independently collected newer corpus, and how much labelled data from the newer corpus is needed to recover lost performance?} We use UCI (2011) as the source corpus and the Mendeley SMS Phishing Dataset (2022)~\cite{mishra2022dataset} as the target corpus, and we run three experiments, each changing one factor while holding the rest fixed.
+
+Our contributions are:
+\begin{itemize}
+\item \textbf{A leakage audit.} 84\% of Mendeley rows (5,025 of 5,971) are exact duplicates of UCI messages. Without removing them, a ``cross-corpus'' test mostly measures memorization. Only 945 genuinely new messages remain.
+\item \textbf{A controlled protocol.} Every method gets the same six-configuration tuning budget and is selected only by AP on UCI validation data; each test set is used once per selected model; every claim carries a bootstrap confidence interval.
+\item \textbf{A ranking-versus-threshold finding.} Under the shift, all models still rank spam above ham almost as well as before, but recall at the default 0.5 threshold drops by 15--19 points. Better classifiers and features (Experiments 1 and 2) improve ranking, not recall.
+\item \textbf{A limited-data adaptation curve with a control.} A few hundred labelled target messages recover most of the lost recall without forgetting the source domain, and a prior-matched control shows that the gain comes mainly from new scam patterns rather than from a higher spam rate (Experiment 3). Tuning the decision threshold on source data is not a substitute (final evaluation).
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{SMS spam detection.}
+Most work on SMS spam filtering builds on email spam filtering and evaluates on a single labelled corpus. Almeida \etal~\cite{almeida2011contributions} released the UCI SMS Spam Collection and reported strong results for standard classifiers trained and tested on splits of that collection. Delany \etal~\cite{delany2012sms} surveyed SMS spam filtering methods and data, noting that the task borrows from email filtering but has its own challenges, such as short, informal messages. More recent datasets target smishing. Mishra and Soni~\cite{mishra2020smishing,mishra2022dataset} combine message content with URL behaviour and released the Mendeley SMS Phishing Dataset, and Timko and Rahman~\cite{timko2024smishing} released SmishTank, a collection of user-reported smishing messages without legitimate messages. Salman \etal~\cite{salman2022empirical,salman2026johnny} study the robustness of SMS scam detectors to adversarial perturbations and find that both research models and deployed filters miss many manipulated messages. These studies evaluate within one corpus or focus on deliberate attacks. We instead measure how a model trained on one public corpus performs on an independently collected one, after removing the messages they share; our finding that 84\% of Mendeley duplicates UCI suggests that comparisons which combine the two without deduplication overstate generalization.
+
+\paragraph{Feature representations for spam.}
+Word-level bag-of-words and TF-IDF features are the standard representation for text spam filtering. Kanaris \etal~\cite{kanaris2006spam} proposed character $n$-gram features for spam detection, a representation that needs no language-specific preprocessing and avoids some of the sparsity of word $n$-grams. Because character $n$-grams can still match fragments of misspelled, abbreviated, or unseen words, we expected them to help under cross-corpus shift. Experiment 2 tests this by holding the classifier fixed and comparing three representations.
+
+\paragraph{Dataset shift and concept drift.}
+Test performance is a reliable estimate only when training and test data come from the same distribution. Quiñonero-Candela \etal~\cite{quinonero2009dataset} and Moreno-Torres \etal~\cite{morenotorres2012unifying} classify the ways this assumption fails, including covariate shift (the inputs change), prior or label shift (the class balance changes), and concept shift (the relation between inputs and labels changes). Ben-David \etal~\cite{bendavid2010theory} bound the error on a target domain by the source error plus a measure of how different the domains are. Spam is a well-known case of drift: Delany \etal~\cite{delany2005casebased} showed that email spam filters must be updated with new examples to keep up, and Gama \etal~\cite{gama2014survey} survey adaptation methods for drift. Our setting combines several shifts at once: the class balance changes (12.5\% spam in UCI versus 44.6\% in the deduplicated Mendeley test set), and so do scam types and vocabulary.
+
+\paragraph{Adapting with limited target data.}
+When a little labelled target data is available, simple supervised adaptation is often effective; Daumé III~\cite{daume2007frustratingly} showed that a feature-augmentation method using a small amount of target data is competitive with more complex methods. Experiment 3 uses the simplest form of this idea, adding labelled target messages to the source training set, and measures how many are needed. Because added target data also changes the class balance, we relate our control to work on prior shift: Saerens \etal~\cite{saerens2002adjusting} adjust a classifier's outputs to new class priors without retraining, and Lipton \etal~\cite{lipton2018detecting} detect and correct label shift using a trained model's predictions. Our prior-matched control reweights classes to reproduce only the change in class balance, which separates its effect from the effect of new target examples.
+
+\paragraph{Evaluation methodology.}
+Duplicate or near-duplicate examples shared between training and test sets inflate reported performance; Elangovan \etal~\cite{elangovan2021memorization} show this across several NLP benchmarks, which motivates our deduplication within and across corpora. Because spam is the minority class in UCI, we use Average Precision as the primary metric, following Saito and Rehmsmeier~\cite{saito2015precision}, who show that precision--recall analysis is more informative than ROC analysis on imbalanced data. We report bootstrap confidence intervals~\cite{efron1993bootstrap} because the deduplicated Mendeley test set has only 473 messages. All models use scikit-learn~\cite{pedregosa2011scikit}.
+
+% ---------------------------------------------------------------------------
+\section{Data and Method}
+\label{sec:method}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.9\linewidth]{figures/pipeline.png}
+  \caption{Data and evaluation pipeline. Gray: the source corpus (UCI, 2011). Blue: the target corpus (Mendeley, 2022). After removing every Mendeley message that also appears in UCI, 945 target messages remain. All model selection uses UCI validation AP only; the Mendeley adaptation pool is used only in Experiment 3.}
+  \label{fig:pipeline}
+\end{figure*}
+
+\subsection{Datasets and deduplication}
+\label{sec:data}
+
+\paragraph{Source corpus.} The UCI SMS Spam Collection~\cite{almeida2011contributions} contains 5,574 English messages collected around 2011, mostly from the UK and Singapore, labelled \emph{ham} or \emph{spam}.
+
+\paragraph{Target corpus.} The Mendeley SMS Phishing Dataset~\cite{mishra2022dataset} contains 5,971 messages labelled \emph{ham}, \emph{spam}, or \emph{smishing}, collected later and including many messages from India. We merge spam and smishing into one positive class (label 1) and keep ham as label 0, so both corpora pose the same binary task.
+
+\paragraph{Cleaning and deduplication.} We normalize each message by lower-casing and collapsing whitespace, and use the normalized text only to detect duplicates. Within each corpus we drop exact duplicates, leaving 5,159 UCI messages (12.4\% spam). Across corpora, 4,886 unique normalized messages, accounting for 5,025 Mendeley rows (84\%), also occur in UCI, with no conflicting labels. We remove all of them from Mendeley. Most removed rows were ham, so the remaining 945 Mendeley messages are 44.6\% spam. We remove only exact matches; near-duplicates may remain (\cref{sec:limits}).
+
+\paragraph{Splits.} We split UCI 70/15/15 into training, validation, and in-domain test sets, and split the 945 Mendeley messages 50/50 into an adaptation pool and a cross-corpus test set. All splits are stratified by label with seed 3345 (\cref{tab:splits}), and the code asserts that no message appears in two splits. The Mendeley adaptation pool is used only in Experiment 3; every other model sees no Mendeley data before testing (\cref{fig:pipeline}).
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{@{}lrrl@{}}
+    \toprule
+    Split & Rows & Spam \% & Use \\
+    \midrule
+    UCI train & 3,611 & 12.4 & Fit models \\
+    UCI validation & 774 & 12.4 & Select settings \\
+    UCI test & 774 & 12.5 & In-domain test \\
+    Mendeley adaptation & 472 & 44.5 & Experiment 3 only \\
+    Mendeley test & 473 & 44.6 & Cross-corpus test \\
+    \bottomrule
+  \end{tabular}
+  \caption{Data splits after deduplication. All splits are stratified by label (seed 3345).}
+  \label{tab:splits}
+\end{table}
+
+\subsection{Models and features}
+\label{sec:models}
+
+All models output a spam score $s(x)\in[0,1]$ for a message $x$ and predict spam when $s(x)\ge t$, with $t=0.5$ unless stated otherwise.
+
+\paragraph{Logistic regression.} Our main model is $L_2$-regularized logistic regression, $s(x)=\sigma(w^\top\phi(x)+b)$, trained by minimizing binary cross-entropy plus $\frac{1}{2C}\lVert w\rVert^2$ with the liblinear solver. Minimizing cross-entropy is maximum-likelihood estimation, and the $L_2$ term corresponds to MAP estimation with a Gaussian prior on $w$; $C$ is the inverse regularization strength.
+
+\paragraph{$k$-nearest neighbours.} KNN scores a message by the distance-weighted vote of its $k$ nearest training messages under cosine distance, which suits sparse text vectors.
+
+\paragraph{Decision tree.} A CART tree with the Gini impurity criterion and balanced class weights; we tune depth and minimum leaf size.
+
+\paragraph{Features.} $\phi(x)$ is one of: binary bag-of-words (word presence), word TF-IDF, or character TF-IDF over 3--5 character $n$-grams within word boundaries (\texttt{char\_wb}). Every vectorizer is fitted on training text only.
+
+\subsection{Evaluation protocol}
+\label{sec:protocol}
+
+\paragraph{Metrics.} The primary metric is Average Precision, the area under the precision--recall curve, which is threshold-free and suited to imbalanced data~\cite{saito2015precision}. A random classifier's AP equals the positive rate $p$, which is 0.125 on the UCI test set and 0.446 on the Mendeley test set, so raw AP is not comparable across the two. We therefore also report
+\begin{equation}
+  \mathrm{AP}_{\text{norm}} = \frac{\mathrm{AP}-p}{1-p},
+  \label{eq:nap}
+\end{equation}
+which is 0 for a random ranking and 1 for a perfect one. Secondary metrics are precision, recall, $F_1$, and false-positive rate (FPR) at the threshold.
+
+\paragraph{Selection.} Each method receives the same budget of six candidate configurations and is selected only by AP on UCI validation data. When the best configuration sits at the edge of its search range, we report it as such and do not widen the range afterwards, so the test sets never influence selection. Each test set is evaluated once per selected model.
+
+\paragraph{Uncertainty.} We compute 95\% confidence intervals from 1,000 stratified bootstrap resamples of each test set~\cite{efron1993bootstrap}. To compare two models we use \emph{paired} resamples, scoring both models on the same resampled messages and taking the percentile interval of the difference.
+
+\subsection{Limited-data adaptation and the prior-matched control}
+\label{sec:adapt}
+
+Experiment 3 fixes the best feature pipeline from Experiment 2 in advance (character TF-IDF, logistic regression with $C=10$) and adds $n\in\{0,25,50,100,200,472\}$ labelled messages, drawn by stratified sampling from the Mendeley adaptation pool, to the UCI training set. Intermediate sizes are repeated over 10 draws (seeds $3345+r$), and the vectorizer is refitted on each augmented training set.
+
+Adding target messages changes two things at once: the model sees new scam patterns, and the training spam rate rises, because the pool is 44.5\% spam. At $n=472$ the training spam rate rises from 12.4\% to $p_n=16.1\%$. A higher spam rate alone shifts scores upward and so raises recall. To separate the two effects, the \textbf{prior-matched control} trains on UCI data only but weights the spam class by
+\begin{equation}
+  w_{\text{spam}} = \frac{p_n}{1-p_n}\cdot\frac{n_{\text{ham}}}{n_{\text{spam}}},
+  \label{eq:weight}
+\end{equation}
+where $n_{\text{ham}}$ and $n_{\text{spam}}$ are the UCI training class counts. This gives the control the same \emph{effective} spam rate as the adapted model but no new messages. If adaptation helped only by changing the prior, the control would match it.
+
+\subsection{Final evaluation and threshold tuning}
+\label{sec:final-method}
+
+The final evaluation refits the ten selected configurations (majority class, two baselines, three Experiment 1 models, three Experiment 2 feature sets, and the $n=472$ adapted model), checks with seven automated assertions that they reproduce the earlier held-out numbers, and evaluates each at two thresholds: 0.5, and the threshold that maximizes $F_1$ on UCI validation data. We do not tune on Mendeley data, because a deployed filter would not have target labels; using them would require the same resource as adaptation.
+
+% ---------------------------------------------------------------------------
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Baseline}
+\label{sec:baseline}
+
+Our baseline is logistic regression ($C=1$) on binary bag-of-words (7,162 features). On UCI validation it reaches AP 0.961 (precision 0.988, recall 0.875, FPR 0.15\%), far above the majority-class baseline (AP 0.124) and a depth-10 decision tree (AP 0.765). It misses 12 of 96 validation spam messages and makes one false positive. On the held-out test sets its normalized AP is 0.970 on UCI and 0.947 on Mendeley, but its recall falls from 0.876 [0.804, 0.938] to 0.725 [0.659, 0.787]. This first gap, small for ranking and large for recall, recurs in every experiment.
+
+\subsection{Experiment 1: which classifier transfers best?}
+\label{sec:exp1}
+
+We compare logistic regression, KNN, and a decision tree on the same binary bag-of-words features. The selected settings were $C=10$ for logistic regression; $k=45$ with cosine distance and distance weighting for KNN; and depth 8, minimum leaf size 2, and balanced class weights for the tree. $C=10$ and $k=45$ were at the edge of their search ranges.
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    & \multicolumn{2}{c}{Norm.\ AP} & \multicolumn{2}{c}{Recall} & \multicolumn{2}{c}{Mendeley} \\
+    \cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+    Model & UCI & Men. & UCI & Men. & $F_1$ & FPR \\
+    \midrule
+    Log.\ reg. & 0.972 & \textbf{0.957} & 0.897 & \textbf{0.749} & \textbf{0.854} & 0.4\% \\
+    KNN & 0.964 & 0.952 & 0.711 & 0.545 & 0.706 & 0.0\% \\
+    Tree & 0.760 & 0.730 & 0.856 & 0.706 & 0.805 & 3.8\% \\
+    \bottomrule
+  \end{tabular}
+  \caption{Experiment 1: classifiers on binary bag-of-words, evaluated on the UCI and Mendeley (Men.) test sets at threshold 0.5.}
+  \label{tab:exp1}
+\end{table}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.78\linewidth]{figures/exp1.png}
+  \caption{Experiment 1. Gray: UCI test; blue: Mendeley test. Ranking quality (left) barely changes across corpora, while recall at 0.5 (right) drops for every classifier.}
+  \label{fig:exp1}
+\end{figure*}
+
+\paragraph{Results.} Logistic regression transfers best on every metric (\cref{tab:exp1,fig:exp1}). All three models keep nearly the same normalized AP across corpora (drops of 0.012--0.030), but all lose 15--17 points of recall. KNN loses the most in absolute recall (0.711 to 0.545): a new scam has few close neighbours among old spam messages, so most of its 45 neighbours are ham and its score stays below 0.5, even though its precision is perfect. The tree ranks worst because it relies on a few word tests and produces coarse, nearly constant scores within each leaf; it also has the highest FPR.
+
+\paragraph{Diagnostic.} For every classifier, the Mendeley spam messages that were missed have lower \emph{vocabulary coverage}, the fraction of their tokens seen in UCI training, than the spam messages that were caught. Missed messages are ones whose words the model has rarely or never seen, which motivates Experiment 2.
+
+\subsection{Experiment 2: do better features help?}
+\label{sec:exp2}
+
+We fix logistic regression ($C=10$, the Experiment 1 winner) and compare three representations, each with its own six-setting budget. The selected settings were bag-of-words over unigrams and bigrams (min.\ document frequency 2), sublinear word TF-IDF over unigrams and bigrams (min.\ document frequency 2), and character TF-IDF over 3--5 grams (min.\ document frequency 1, at the edge of its range).
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    & \multicolumn{2}{c}{Norm.\ AP} & \multicolumn{2}{c}{Recall} & \multicolumn{2}{c}{Mendeley} \\
+    \cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+    Features & UCI & Men. & UCI & Men. & $F_1$ & FPR \\
+    \midrule
+    Bag-of-words & 0.974 & 0.962 & 0.897 & \textbf{0.735} & \textbf{0.845} & 0.4\% \\
+    Word TF-IDF & 0.975 & 0.971 & 0.907 & 0.725 & 0.838 & 0.4\% \\
+    Char.\ TF-IDF & 0.983 & \textbf{0.981} & 0.887 & 0.701 & 0.822 & 0.4\% \\
+    \bottomrule
+  \end{tabular}
+  \caption{Experiment 2: feature representations with logistic regression ($C=10$), at threshold 0.5.}
+  \label{tab:exp2}
+\end{table}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.78\linewidth]{figures/exp2.png}
+  \caption{Experiment 2. Character TF-IDF ranks Mendeley spam best (left) but catches the least of it at 0.5 (right).}
+  \label{fig:exp2}
+\end{figure*}
+
+\paragraph{Results.} Character TF-IDF gives the best ranking on both corpora (\cref{tab:exp2,fig:exp2}). On Mendeley its normalized AP is 0.981 [0.964, 0.994], and the paired bootstrap interval for its advantage over bag-of-words, 0.019 [0.007, 0.033], excludes zero. It also loses the least ranking quality under the shift (0.002 versus 0.012 for bag-of-words). The reason is coverage: on average, 86\% of a Mendeley spam message's character $n$-grams appear in the UCI training vocabulary, against 58\% of its word unigrams and bigrams, so unseen words still share recognisable fragments. Within each representation, missed spam has lower coverage than caught spam (0.73 versus 0.91 for character TF-IDF; 0.36 versus 0.66 for bag-of-words).
+
+Yet character TF-IDF has the \emph{lowest} Mendeley recall at 0.5 (0.701). Better features put new spam above ham, but not above 0.5: with this model, the mean score of Mendeley spam is 0.67 against 0.03 for ham, so spam is well separated from ham, yet about 30\% of spam still scores below the threshold. A fixed $C=10$ also regularizes differently scaled representations differently, which may contribute. The result is the paper's central pattern: improving the model or the features improves \emph{ranking}, but the \emph{decision at 0.5} remains the weak point under shift.
+
+\subsection{Experiment 3: how much target data is needed?}
+\label{sec:exp3}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.78\linewidth]{figures/exp3.png}
+  \caption{Experiment 3: recall at 0.5 as labelled Mendeley messages are added to training (character TF-IDF, logistic regression, $C=10$). Blue: Mendeley test, mean over 10 draws with $\pm1$ standard deviation band. Dotted: UCI test. Gray dashed: prior-matched control (UCI data only, reweighted to the same effective spam rate).}
+  \label{fig:exp3}
+\end{figure*}
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4.5pt}
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    $n$ added & 0 & 25 & 50 & 100 & 200 & 472 \\
+    \midrule
+    Train spam \% & 12.4 & 12.6 & 12.9 & 13.3 & 14.1 & 16.1 \\
+    Men.\ recall & 0.701 & 0.738 & 0.755 & 0.786 & 0.828 & \textbf{0.877} \\
+    UCI recall & 0.887 & 0.897 & 0.898 & 0.900 & 0.908 & 0.918 \\
+    Control (Men.) & 0.701 & 0.701 & 0.701 & 0.706 & 0.711 & 0.716 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Experiment 3: mean recall at 0.5 over 10 draws per intermediate size. The control row uses UCI data only, with the spam class weighted to the same effective spam rate (\cref{eq:weight}). Train spam \% for intermediate $n$ is approximate (stratified draws).}
+  \label{tab:exp3}
+\end{table}
+
+\paragraph{Results.} Mendeley recall rises at every step, from 0.701 with no target data to 0.877 with all 472 messages (\cref{fig:exp3,tab:exp3}). Even 25 messages raise it to 0.738. The paired bootstrap gain from $n=0$ to $n=472$ is +0.175 recall [0.123, 0.228] and +0.107 $F_1$ [0.073, 0.147]; $F_1$ goes from 0.822 to 0.930 and normalized AP from 0.981 to 0.994, while FPR rises only from 0.4\% to 0.8\%. Adaptation does not cause forgetting: UCI recall also rises slightly, from 0.887 to 0.918, and UCI normalized AP is unchanged (0.983 to 0.985).
+
+\paragraph{Prior-matched control.} The control, trained on UCI data only with the spam weight of \cref{eq:weight}, barely moves: its Mendeley recall at the matched $n=472$ rate is 0.716, against 0.877 for the adapted model, at the same 0.8\% FPR. The paired difference, adapted minus control, is +0.161 recall [0.114, 0.213] and +0.100 $F_1$ [0.067, 0.135]. The rise in spam rate therefore explains at most 0.015 of the 0.176 recall gain, roughly 10\%; about 90\% comes from the new examples themselves.
+
+\paragraph{What changes.} At $n=472$ the adapted model catches 37 Mendeley test spam messages that the $n=0$ model missed, newly misses none, and flags one more ham message. The recovered messages are mostly scam types absent from the 2011 corpus: account-suspension messages imitating an Indian payment service (``KYC suspended'') and product advertisements priced in rupees. The 472 adaptation messages teach the model these new patterns, which no amount of reweighting old data can supply.
+
+\subsection{Final evaluation: can a tuned threshold replace new data?}
+\label{sec:final}
+
+Since the gap is mainly a threshold problem, a natural question is whether simply moving the threshold would close it. \Cref{tab:final} compares each selected model at 0.5 and at the $F_1$-optimal threshold chosen on UCI validation data.
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{}lccccc@{}}
+    \toprule
+    & & \multicolumn{2}{c}{Recall} & \multicolumn{2}{c}{FPR (\%)} \\
+    \cmidrule(lr){3-4}\cmidrule(l){5-6}
+    Model & $t^\ast$ & 0.5 & $t^\ast$ & 0.5 & $t^\ast$ \\
+    \midrule
+    Baseline LR, $C=1$ & 0.52 & 0.725 & 0.716 & 0.4 & 0.4 \\
+    Exp.\ 1 LR, $C=10$ & 0.33 & 0.749 & 0.768 & 0.4 & 0.4 \\
+    Exp.\ 1 KNN, $k=45$ & 0.22 & 0.545 & 0.815 & 0.0 & 3.4 \\
+    Exp.\ 1 tree & 0.98 & 0.706 & 0.626 & 3.8 & 2.3 \\
+    Exp.\ 2 bag-of-words & 0.42 & 0.735 & 0.749 & 0.4 & 0.4 \\
+    Exp.\ 2 word TF-IDF & 0.40 & 0.725 & 0.754 & 0.4 & 0.4 \\
+    Exp.\ 2 char.\ TF-IDF & 0.44 & 0.701 & 0.720 & 0.4 & 0.8 \\
+    Exp.\ 3 adapted, $n=472$ & 0.34 & 0.877 & \textbf{0.943} & 0.8 & 1.1 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Final evaluation on the Mendeley test set at the default threshold (0.5) and at the threshold $t^\ast$ that maximizes $F_1$ on UCI validation data.}
+  \label{tab:final}
+\end{table}
+
+\paragraph{Results.} For every logistic-regression model trained on UCI only, the tuned threshold changes Mendeley recall by between $-1$ and $+3$ points, leaving all of them below 0.77. The UCI validation set contains no new scam types, so the threshold that is best there is not low enough for Mendeley. KNN gains the most (0.545 to 0.815), but only because its 0.5 cut-off was already too high on UCI, and its FPR rises from 0\% to 3.4\%. The tree's tuned threshold lowers recall. The adapted model is best at either threshold, reaching 0.943 recall at 1.1\% FPR with the tuned threshold. Threshold tuning without target labels is therefore not a substitute for a small amount of labelled target data.
+
+\subsection{Discussion and limitations}
+\label{sec:limits}
+
+The three experiments point to one picture. The shift from UCI to Mendeley is mainly a shift in \emph{calibration}: models still order messages correctly but assign new scams scores that are too low. Experiments 1 and 2 improve ordering, which normalized AP rewards, but not the 0.5 decisions that a deployed filter makes. A small amount of labelled target data fixes this because it adds the missing scam patterns, as the control and the recovered examples show.
+
+Our study has several limitations. (i) We remove only exact duplicates; near-duplicates such as templated scams with different numbers may remain across splits and inflate both corpora's results. (ii) The shift is cross-corpus, not strictly temporal: Mendeley differs from UCI in collection time, region, and labelling process at once, so we cannot attribute the drop to time alone. (iii) The deduplicated Mendeley test set has only 473 messages, so recall intervals are about $\pm0.05$--$0.07$ wide. (iv) Experiment 3 tests one fixed pipeline, and its adaptation and test messages come from the same small corpus, so it shows how quickly a model adapts to \emph{this} target, not how well it would generalize to a third one. (v) Several selected settings ($C=10$, $k=45$, the character TF-IDF settings) were at the edge of their ranges; wider searches might change magnitudes but are unlikely to reverse the ranking-versus-recall pattern. (vi) We did not use SmishTank~\cite{timko2024smishing}, planned in our proposal as an extra test set, because it contains no ham, so only recall could be measured, and we could not confirm a stable download.
+
+% ---------------------------------------------------------------------------
+\section{Conclusion}
+\label{sec:conclusion}
+
+We asked whether SMS spam classifiers trained on an older corpus still work on an independently collected newer one. After removing the 84\% of the newer corpus that duplicated the older one, we found that classical classifiers still rank new spam well but miss 15--19 more points of it at the default threshold. Better classifiers (logistic regression over KNN and trees) and better features (character $n$-grams) improve ranking but not recall, and moving the threshold using old data does not close the gap. What does close most of it is a few hundred labelled messages from the new corpus: recall rises from 0.70 to 0.88 without hurting the old corpus, and a prior-matched control shows that this comes mostly from new scam patterns rather than a higher spam rate.
+
+For practitioners, this suggests two habits: deduplicate across corpora before claiming generalization, and refresh spam filters with a small sample of recent labelled messages rather than relying on old data or threshold changes alone. Natural next steps are unsupervised prior or threshold adjustment~\cite{saerens2002adjusting,lipton2018detecting}, near-duplicate removal, a time-ordered split within one corpus, and a comparison with pretrained language models.
+
+% ---------------------------------------------------------------------------
+\section*{Contribution}
+\label{sec:contribution}
+
+All code, data splits, and results are available at \url{https://github.com/rjinkakawland/csci3345-team2}.
+
+\begin{itemize}
+\item \textbf{Jacelyn Tay:} data preparation, deduplication and splits; Experiment 2 (feature comparison); presentation of the motivation, data, and Experiment 2.
+\item \textbf{Rou Jing Chan:} baseline model and checkpoint analysis; Experiment 1 (classifier comparison); presentation of the evaluation design, baseline, Experiment 1, and limitations.
+\item \textbf{Vansh Puri:} Experiment 3 (limited-data adaptation and the prior-matched control); final evaluation and threshold analysis; presentation of Experiment 3 and the final evaluation.
+\end{itemize}
+All members contributed to the proposal, the related-work review, and writing this report.
+
+{
+  \small
+  \bibliographystyle{ieeenat_fullname}
+  \bibliography{main}
+}
+
+\end{document}
